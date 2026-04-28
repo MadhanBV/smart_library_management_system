@@ -561,7 +561,7 @@ function ChatbotWidget() {
         <div
           role="dialog"
           aria-label="AI Assistant"
-          className="w-[420px] max-w-[95vw] h-[520px] max-h-[70vh] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
+          className="w-[480px] max-w-[96vw] h-[520px] max-h-[70vh] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
         >
           <div className="flex items-center justify-between px-4 py-3 bg-slate-900">
             <div className="flex items-center gap-2">
