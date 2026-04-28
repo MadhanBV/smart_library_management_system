@@ -346,6 +346,76 @@ function FeatureCards() {
 }
 
 /* ─────────────────────────────────────────────────────────
+   CHATBOT WIDGET
+───────────────────────────────────────────────────────── */
+function ChatbotWidget() {
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3">
+      {isOpen && (
+        <div
+          role="dialog"
+          aria-label="AI Assistant"
+          className="w-[360px] max-w-[90vw] h-[520px] max-h-[70vh] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden"
+        >
+          <div className="flex items-center justify-between px-4 py-3 bg-slate-900">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-blue-600 text-white">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={1.8}
+                    d="M8 10h8M8 14h5m7-2a9 9 0 1 1-4-7.8L21 8"
+                  />
+                </svg>
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-white">AI Assistant</p>
+                <p className="text-xs text-slate-300">Ask anything about the library</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsOpen(false)}
+              className="text-slate-300 hover:text-white transition-colors"
+              aria-label="Close chatbot"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18 18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <iframe
+            src="https://intelli-response--madhanbv2026.replit.app"
+            title="Super Chatbot"
+            className="w-full h-[calc(100%-56px)]"
+            allow="clipboard-write"
+          />
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setIsOpen((prev) => !prev)}
+        className="flex items-center justify-center w-16 h-16 rounded-full bg-blue-600 text-white shadow-xl hover:bg-blue-700 transition-all"
+        aria-label={isOpen ? "Hide chatbot" : "Open chatbot"}
+      >
+        <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth={1.8}
+            d="M8 10h8M8 14h5m7-2a9 9 0 1 1-4-7.8L21 8"
+          />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────
    QUICK ACTIONS ROW
 ───────────────────────────────────────────────────────── */
 function QuickActions({ hasActiveSeat, navigate }) {
@@ -571,6 +641,7 @@ export default function HomePage() {
         <QuickActions hasActiveSeat={hasActiveSeat} navigate={navigate} />
       </main>
 
+      <ChatbotWidget />
       <Footer />
     </div>
   );
