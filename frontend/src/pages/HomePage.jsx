@@ -641,7 +641,7 @@ function ChatbotWidget() {
                     className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}
                   >
                     <div
-                      className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm leading-relaxed shadow-sm break-words ${
+                      className={`max-w-[95%] rounded-2xl px-3 py-2 text-sm leading-relaxed shadow-sm break-words ${
                         message.role === "user"
                           ? "bg-blue-600 text-white"
                           : "bg-white text-slate-700 border border-slate-200"
