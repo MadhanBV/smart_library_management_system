@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkBreaks from "remark-breaks";
 import { useNavigate } from "react-router-dom";
 import { authApi } from "../api/client";
 
@@ -348,8 +350,210 @@ function FeatureCards() {
 /* ─────────────────────────────────────────────────────────
    CHATBOT WIDGET
 ───────────────────────────────────────────────────────── */
+const CHATBOT_API_BASE = "https://intelli-response--madhanbv2026.replit.app/api";
+
 function ChatbotWidget() {
   const [isOpen, setIsOpen] = useState(false);
+  const [conversationId, setConversationId] = useState("");
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState("");
+  const [suggestedPrompts, setSuggestedPrompts] = useState([]);
+  const messagesRef = useRef(null);
+
+  const promptCards = useMemo(() => suggestedPrompts.slice(0, 4), [suggestedPrompts]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    if (suggestedPrompts.length) {
+      return;
+    }
+
+    let isActive = true;
+
+    const loadPrompts = async () => {
+      try {
+        const response = await fetch(`${CHATBOT_API_BASE}/openai/suggested-prompts`);
+        if (!response.ok) {
+          return;
+        }
+        const data = await response.json();
+        if (isActive && Array.isArray(data)) {
+          setSuggestedPrompts(data);
+        }
+      } catch (err) {
+        console.error("Error loading prompt suggestions:", err);
+      }
+    };
+
+    loadPrompts();
+
+    return () => {
+      isActive = false;
+    };
+  }, [isOpen, suggestedPrompts.length]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const container = messagesRef.current;
+    if (!container) {
+      return;
+    }
+    requestAnimationFrame(() => {
+      container.scrollTop = container.scrollHeight;
+    });
+  }, [messages, isOpen]);
+
+  const appendMessage = useCallback((message) => {
+    setMessages((prev) => [...prev, message]);
+  }, []);
+
+  const updateMessage = useCallback((id, content) => {
+    setMessages((prev) => prev.map((message) => (
+      message.id === id ? { ...message, content } : message
+    )));
+  }, []);
+
+  const createConversation = useCallback(async (title) => {
+    const response = await fetch(`${CHATBOT_API_BASE}/openai/conversations`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ title }),
+    });
+
+    if (!response.ok) {
+      throw new Error("Unable to start a new conversation");
+    }
+
+    const data = await response.json();
+    return data.id;
+  }, []);
+
+  const handleSend = useCallback(async (messageText) => {
+    const trimmed = messageText.trim();
+    if (!trimmed || isSending) {
+      return;
+    }
+
+    setIsSending(true);
+    setError("");
+
+    let assistantId = "";
+    let nextConversationId = conversationId;
+
+    try {
+      if (!nextConversationId) {
+        const title = trimmed.length > 32 ? `${trimmed.slice(0, 32)}...` : trimmed;
+        nextConversationId = await createConversation(title || "New chat");
+        setConversationId(nextConversationId);
+      }
+
+      const userId = `user-${Date.now()}`;
+      assistantId = `assistant-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+      appendMessage({ id: userId, role: "user", content: trimmed });
+      appendMessage({ id: assistantId, role: "assistant", content: "" });
+      setInput("");
+
+      const response = await fetch(
+        `${CHATBOT_API_BASE}/openai/conversations/${nextConversationId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ content: trimmed }),
+        }
+      );
+
+      if (!response.ok || !response.body) {
+        throw new Error("Assistant did not respond");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let assistantText = "";
+      let streamDone = false;
+
+      while (!streamDone) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmedLine = line.trim();
+          if (!trimmedLine.startsWith("data:")) {
+            continue;
+          }
+
+          const payload = trimmedLine.slice(5).trim();
+          if (!payload) {
+            continue;
+          }
+
+          let parsed;
+          try {
+            parsed = JSON.parse(payload);
+          } catch (err) {
+            continue;
+          }
+
+          if (parsed.done) {
+            streamDone = true;
+            break;
+          }
+
+          if (typeof parsed.content === "string") {
+            assistantText += parsed.content;
+            updateMessage(assistantId, assistantText);
+          }
+        }
+      }
+
+      if (!assistantText) {
+        updateMessage(assistantId, "Sorry, I could not generate a response.");
+      }
+    } catch (err) {
+      console.error("Chatbot error:", err);
+      setError("Sorry, the assistant is unavailable right now.");
+
+      if (assistantId) {
+        updateMessage(assistantId, "Sorry, I am having trouble responding right now.");
+      } else {
+        appendMessage({
+          id: `assistant-${Date.now()}`,
+          role: "assistant",
+          content: "Sorry, I am having trouble responding right now.",
+        });
+      }
+    } finally {
+      setIsSending(false);
+    }
+  }, [appendMessage, conversationId, createConversation, isSending, updateMessage]);
+
+  const handlePromptClick = useCallback((prompt) => {
+    handleSend(prompt);
+  }, [handleSend]);
+
+  const handleNewChat = useCallback(() => {
+    setConversationId("");
+    setMessages([]);
+    setError("");
+  }, []);
 
   return (
     <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3">
@@ -357,7 +561,7 @@ function ChatbotWidget() {
         <div
           role="dialog"
           aria-label="AI Assistant"
-          className="w-[360px] max-w-[90vw] h-[520px] max-h-[70vh] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden"
+          className="w-[420px] max-w-[95vw] h-[520px] max-h-[70vh] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
         >
           <div className="flex items-center justify-between px-4 py-3 bg-slate-900">
             <div className="flex items-center gap-2">
@@ -376,23 +580,145 @@ function ChatbotWidget() {
                 <p className="text-xs text-slate-300">Ask anything about the library</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              className="text-slate-300 hover:text-white transition-colors"
-              aria-label="Close chatbot"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18 18 6M6 6l12 12" />
-              </svg>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleNewChat}
+                className="text-xs font-semibold text-slate-200 hover:text-white transition-colors"
+              >
+                New chat
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="text-slate-300 hover:text-white transition-colors"
+                aria-label="Close chatbot"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18 18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
           </div>
-          <iframe
-            src="https://intelli-response--madhanbv2026.replit.app"
-            title="Super Chatbot"
-            className="w-full h-[calc(100%-56px)]"
-            allow="clipboard-write"
-          />
+
+          <div ref={messagesRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-slate-50">
+            {messages.length === 0 ? (
+              <div className="space-y-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  Suggested prompts
+                </p>
+                <div className="space-y-2">
+                  {promptCards.length > 0 ? (
+                    promptCards.map((prompt) => (
+                      <button
+                        key={prompt.id}
+                        type="button"
+                        onClick={() => handlePromptClick(prompt.prompt)}
+                        className="w-full text-left px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-700 hover:border-blue-200 hover:bg-blue-50 transition"
+                      >
+                        <span className="block text-[13px] font-semibold text-slate-900">
+                          {prompt.title}
+                        </span>
+                        <span className="block text-xs text-slate-500 mt-0.5">
+                          {prompt.prompt}
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="text-sm text-slate-500">
+                      Start a new chat to see suggested prompts.
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              messages.map((message) => {
+                const displayText = message.content || (message.role === "assistant" ? "Thinking..." : "");
+
+                return (
+                  <div
+                    key={message.id}
+                    className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}
+                  >
+                    <div
+                      className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm leading-relaxed shadow-sm break-words ${
+                        message.role === "user"
+                          ? "bg-blue-600 text-white"
+                          : "bg-white text-slate-700 border border-slate-200"
+                      }`}
+                    >
+                      {message.role === "assistant" ? (
+                        <ReactMarkdown
+                          remarkPlugins={[remarkBreaks]}
+                          components={{
+                            p: ({ children }) => (
+                              <p className="m-0 whitespace-pre-line">{children}</p>
+                            ),
+                            ul: ({ children }) => (
+                              <ul className="list-disc pl-5 space-y-1">{children}</ul>
+                            ),
+                            ol: ({ children }) => (
+                              <ol className="list-decimal pl-5 space-y-1">{children}</ol>
+                            ),
+                            li: ({ children }) => <li className="m-0">{children}</li>,
+                            strong: ({ children }) => (
+                              <strong className="font-semibold">{children}</strong>
+                            ),
+                            a: ({ href, children }) => (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-blue-600 underline"
+                              >
+                                {children}
+                              </a>
+                            ),
+                          }}
+                        >
+                          {displayText}
+                        </ReactMarkdown>
+                      ) : (
+                        <span className="whitespace-pre-line">{displayText}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleSend(input);
+            }}
+            className="border-t border-slate-200 bg-white px-4 py-3"
+          >
+            {error && (
+              <p className="text-xs text-rose-500 mb-2">{error}</p>
+            )}
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="Type your question..."
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <button
+                type="submit"
+                disabled={isSending || !input.trim()}
+                className={`px-4 py-2 rounded-xl text-sm font-semibold text-white transition ${
+                  isSending || !input.trim()
+                    ? "bg-slate-300 cursor-not-allowed"
+                    : "bg-blue-600 hover:bg-blue-700"
+                }`}
+              >
+                Send
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

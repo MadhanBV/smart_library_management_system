@@ -6,6 +6,13 @@ const PORT = Number(process.env.PORT) || 5000;
 const corsOrigins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean)
   : [];
+const GEMINI_API_KEY = String(process.env.GEMINI_API_KEY || "").trim();
+const GEMINI_MODEL = String(process.env.GEMINI_MODEL || "gemini-1.5-flash").trim();
+const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+  GEMINI_MODEL
+)}:generateContent`;
+const MAX_CHAT_MESSAGE_LENGTH = 600;
+const MAX_CHAT_HISTORY_ITEMS = 8;
 
 app.use(
   cors({
@@ -69,6 +76,81 @@ function seatSnapshot(seat) {
     occupiedAt: seat.occupiedAt,
     expiryTime: seat.expiryTime,
   };
+}
+
+function sanitizeChatHistory(history) {
+  if (!Array.isArray(history)) {
+    return [];
+  }
+
+  return history
+    .map((item) => {
+      const role = String(item?.role || "").trim().toLowerCase();
+      const content = String(item?.content || "").trim();
+
+      if (!content || (role !== "user" && role !== "assistant")) {
+        return null;
+      }
+
+      return {
+        role,
+        content: content.slice(0, MAX_CHAT_MESSAGE_LENGTH),
+      };
+    })
+    .filter(Boolean)
+    .slice(-MAX_CHAT_HISTORY_ITEMS);
+}
+
+function buildSeatSummary() {
+  releaseExpiredSeats();
+
+  return {
+    totalSeats: seats.length,
+    availableCount: seats.filter((seat) => seat.status === "available").length,
+    reservedCount: seats.filter((seat) => seat.status === "reserved").length,
+    occupiedCount: seats.filter((seat) => seat.status === "occupied").length,
+  };
+}
+
+function buildChatSystemPrompt(rollNumber, summary) {
+  return [
+    "You are the Smart Library Assistant for Presidency University.",
+    "Help students with seat allocation, seat confirmation, dashboard info, and exit flow.",
+    "Keep answers practical and concise, usually below 120 words.",
+    "If the question is outside library support, politely redirect to library-related guidance.",
+    "Do not invent live metrics beyond the provided summary.",
+    `Current seat summary: total=${summary.totalSeats}, available=${summary.availableCount}, reserved=${summary.reservedCount}, occupied=${summary.occupiedCount}.`,
+    `Current signed-in roll number: ${rollNumber}.`,
+  ].join("\n");
+}
+
+function buildGeminiContents(history, message) {
+  const contentHistory = history.map((item) => ({
+    role: item.role === "assistant" ? "model" : "user",
+    parts: [{ text: item.content }],
+  }));
+
+  return [
+    ...contentHistory,
+    {
+      role: "user",
+      parts: [{ text: message }],
+    },
+  ];
+}
+
+function extractGeminiText(responsePayload) {
+  const parts = responsePayload?.candidates?.[0]?.content?.parts;
+
+  if (!Array.isArray(parts)) {
+    return "";
+  }
+
+  return parts
+    .map((part) => String(part?.text || "").trim())
+    .filter(Boolean)
+    .join("\n")
+    .trim();
 }
 
 function releaseExpiredSeats() {
@@ -417,6 +499,119 @@ app.post("/api/exit", (req, res) => {
     message: "Thank you! Your seat has been released. See you next time.",
     seat: seatSnapshot(seat) 
   });
+});
+
+// ==================== Chatbot Endpoint ====================
+
+app.post("/api/chatbot", async (req, res) => {
+  const sessionId = req.body.sessionId;
+
+  if (!sessionId || !loginSessions[sessionId]) {
+    return res.status(401).json({
+      success: false,
+      message: "Invalid session. Please login first.",
+    });
+  }
+
+  const session = loginSessions[sessionId];
+  if (session.expiryTime < Date.now()) {
+    delete loginSessions[sessionId];
+    return res.status(401).json({
+      success: false,
+      message: "Session expired.",
+    });
+  }
+
+  if (!GEMINI_API_KEY) {
+    return res.status(503).json({
+      success: false,
+      message: "Chatbot is not configured. Set GEMINI_API_KEY on the backend.",
+    });
+  }
+
+  if (typeof fetch !== "function") {
+    return res.status(500).json({
+      success: false,
+      message: "Server runtime does not support fetch. Use Node.js 18+.",
+    });
+  }
+
+  const message = String(req.body.message || "").trim();
+  if (!message) {
+    return res.status(400).json({
+      success: false,
+      message: "Message is required.",
+    });
+  }
+
+  if (message.length > MAX_CHAT_MESSAGE_LENGTH) {
+    return res.status(400).json({
+      success: false,
+      message: `Message is too long. Keep it below ${MAX_CHAT_MESSAGE_LENGTH} characters.`,
+    });
+  }
+
+  const history = sanitizeChatHistory(req.body.history || []);
+  const summary = buildSeatSummary();
+
+  const requestBody = {
+    systemInstruction: {
+      parts: [{ text: buildChatSystemPrompt(session.rollNumber, summary) }],
+    },
+    contents: buildGeminiContents(history, message),
+    generationConfig: {
+      temperature: 0.4,
+      maxOutputTokens: 300,
+    },
+  };
+
+  try {
+    const geminiResponse = await fetch(
+      `${GEMINI_API_URL}?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(requestBody),
+      }
+    );
+
+    let geminiPayload = {};
+    try {
+      geminiPayload = await geminiResponse.json();
+    } catch (parseError) {
+      geminiPayload = {};
+    }
+
+    if (!geminiResponse.ok) {
+      return res.status(502).json({
+        success: false,
+        message:
+          geminiPayload?.error?.message ||
+          `Gemini request failed with status ${geminiResponse.status}.`,
+      });
+    }
+
+    const reply = extractGeminiText(geminiPayload);
+    if (!reply) {
+      return res.status(502).json({
+        success: false,
+        message: "Chatbot could not generate a response. Please try again.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      reply,
+    });
+  } catch (error) {
+    console.error("Gemini chatbot error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Chatbot service is temporarily unavailable.",
+    });
+  }
 });
 
 // ==================== Health Check ====================
